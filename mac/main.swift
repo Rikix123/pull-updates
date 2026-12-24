@@ -191,28 +191,34 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 notice.stringValue = "Read error · Changes won’t save"
             }
         }
-        checkpoint("Building menus")
-        installMenus()
+        DispatchQueue.main.async { self.buildWindow() }
+    }
+    func buildWindow() {
+        checkpoint("Setting up window")
         win.title = "Pull Browser  ·  macOS beta"
         win.minSize = NSSize(width:850,height:520)
         win.isReleasedWhenClosed = false
-        win.delegate = self
         win.center()
         if !testing { win.setFrameAutosaveName("PullBrowserMac") }
+        checkpoint("Content")
         let root = win.contentView!
         fill(root,NSColor(srgbRed:0.05,green:0.05,blue:0.07,alpha:1))
         fill(side,NSColor(srgbRed:0.078,green:0.078,blue:0.104,alpha:1))
+        checkpoint("Buttons")
         for v in [side,back,forward,refresh,address,split,canvas] as [NSView] { root.addSubview(v) }
         for v in [logo,brand,badge,profileMenu,newProfile,newTab,title,scroll,hint,notice] as [NSView] { side.addSubview(v) }
+        checkpoint("Brand")
         logo.image = NSApp.applicationIconImage
         badge.textColor = lilac
         title.textColor = .secondaryLabelColor
         profileMenu.target = self
         profileMenu.action = #selector(selectProfile)
+        checkpoint("Tab list")
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         scroll.documentView = rows
+        checkpoint("Address")
         address.font = .systemFont(ofSize:14)
         address.placeholderString = "Search or enter a website     ⌘L"
         address.isBezeled = true
@@ -222,6 +228,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         address.action = #selector(go)
         address.delegate = self
         (address.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        checkpoint("Mouse events")
         monitor = NSEvent.addLocalMonitorForEvents(matching:.leftMouseDown) { [weak self] event in
             guard let self = self, event.window === self.win else { return event }
             let point = self.canvas.convert(event.locationInWindow,from:nil)
@@ -235,10 +242,16 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             }
             return event
         }
+        checkpoint("First layout")
         layout()
+        checkpoint("Presenting")
         display()
         checkpoint("Showing window")
+        win.delegate = self
         win.makeKeyAndOrderFront(nil)
+        checkpoint("Building menu bar")
+        installMenus()
+        checkpoint("Menu bar ready")
         if testing { DispatchQueue.main.async { self.smoke() } }
         else {
             NSApp.activate(ignoringOtherApps:true)
@@ -516,7 +529,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     func installMenus() {
         let bar = NSMenu()
         func group(_ name:String)->NSMenu {
-            let root = NSMenuItem()
+            let root = NSMenuItem(title:name,action:nil,keyEquivalent:"")
             let m = NSMenu(title:name)
             bar.addItem(root)
             root.submenu = m
@@ -528,19 +541,23 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             i.keyEquivalentModifierMask = mods
             m.addItem(i)
         }
+        checkpoint("Application menu")
         let app = group("Pull Browser")
         item(app,"About Pull Browser","",#selector(NSApplication.orderFrontStandardAboutPanel(_:)),NSApp)
         item(app,"Hide Pull Browser","h",#selector(NSApplication.hide(_:)),NSApp)
         item(app,"Quit Pull Browser","q",#selector(NSApplication.terminate(_:)),NSApp)
+        checkpoint("File menu")
         let file = group("File")
         item(file,"New Tab","t",#selector(addTab),self)
         item(file,"New Profile","n",#selector(addProfile),self)
         item(file,"Rename Profile","",#selector(renameProfile),self)
         item(file,"Close Tab","w",#selector(closeActive),self)
+        checkpoint("Edit menu")
         let edit = group("Edit")
         for (name,key) in [("Undo","z"),("Cut","x"),("Copy","c"),("Paste","v"),("Select All","a")] {
             item(edit,name,key,NSSelectorFromString(name == "Select All" ? "selectAll:" : name.lowercased()+":"))
         }
+        checkpoint("View menu")
         let view = group("View")
         item(view,"Focus Address Bar","l",#selector(focusAddress),self)
         item(view,"Reload","r",#selector(reload),self)
@@ -549,6 +566,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         item(view,"Next Tab","\t",#selector(cycle),self,.control)
         item(view,"Toggle Split View","s",#selector(toggleSplit),self,[.command,.shift])
         item(view,"Toggle Full Screen","f",#selector(NSWindow.toggleFullScreen(_:)),win,[.control,.command])
+        checkpoint("Installing menus")
         NSApp.mainMenu = bar
     }
     func smoke() {
@@ -614,6 +632,18 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
 
 if CommandLine.arguments.contains("--smoke-test") {
     checkpoint("Starting macOS test")
+    DispatchQueue.global().asyncAfter(deadline:.now()+20) {
+        let sample = Process()
+        sample.executableURL = URL(fileURLWithPath:"/usr/bin/sample")
+        let file = NSTemporaryDirectory()+"pull-smoke-sample.txt"
+        sample.arguments = [String(getpid()),"1","50","-file",file]
+        if (try? sample.run()) != nil {
+            sample.waitUntilExit()
+            if let report = try? String(contentsOfFile:file, encoding:.utf8) {
+                checkpoint(String((report.components(separatedBy:"Call graph:").last ?? "").prefix(5000)))
+            }
+        }
+    }
     DispatchQueue.global().asyncAfter(deadline:.now()+55) {
         checkpoint("Mac app timed out")
         _exit(3)
