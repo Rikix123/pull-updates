@@ -1,6 +1,20 @@
 import AppKit
 import WebKit
 
+func checkpoint(_ text:String) {
+    if CommandLine.arguments.contains("--smoke-test") {
+        FileHandle.standardError.write(Data((text + "\n").utf8))
+    }
+}
+final class PullApplication: NSApplication {
+    override func reportException(_ exception:NSException) {
+        if CommandLine.arguments.contains("--smoke-test") {
+            checkpoint("AppKit exception " + (exception.reason ?? "unknown") + " " + exception.callStackSymbols.prefix(12).joined(separator:" "))
+            _exit(2)
+        }
+        super.reportException(exception)
+    }
+}
 struct Profile: Codable {
     let id: UUID
     var name: String
@@ -167,6 +181,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         return b
     }
     func applicationDidFinishLaunching(_ notification:Notification) {
+        checkpoint("Application launched")
         NSApp.appearance = NSAppearance(named:.darkAqua)
         if !testing && FileManager.default.fileExists(atPath:storage.path) {
             if let bytes = try? Data(contentsOf:storage), let saved = try? JSONDecoder().decode(Library.self,from:bytes), saved.valid {
@@ -176,6 +191,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 notice.stringValue = "Read error · Changes won’t save"
             }
         }
+        checkpoint("Building menus")
         installMenus()
         win.title = "Pull Browser  ·  macOS beta"
         win.minSize = NSSize(width:850,height:520)
@@ -221,8 +237,9 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         }
         layout()
         display()
+        checkpoint("Showing window")
         win.makeKeyAndOrderFront(nil)
-        if testing { smoke() }
+        if testing { DispatchQueue.main.async { self.smoke() } }
         else {
             NSApp.activate(ignoringOtherApps:true)
             if state.active.address.isEmpty { focusAddress() }
@@ -325,6 +342,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     }
     func mount(_ t:Page) -> Pane {
         if let pane = panes[t.id] { return pane }
+        checkpoint("Creating WebKit view")
         let p = Pane(t.profile)
         panes[t.id] = p
         p.web.navigationDelegate = self
@@ -534,6 +552,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         NSApp.mainMenu = bar
     }
     func smoke() {
+        checkpoint("Validating tabs and layout")
         precondition(state.valid && state.pages.count == 1)
         precondition(destination("example.org")?.scheme == "https")
         precondition(destination("file:///tmp/secret") == nil && destination("javascript:alert(1)") == nil)
@@ -570,12 +589,14 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let b = secondWeb.configuration.websiteDataStore
         precondition(a.isPersistent && b.isPersistent && a.identifier == initial.profile && b.identifier == second.id)
         let cookie = HTTPCookie(properties:[.domain:"test.invalid",.path:"/",.name:"pullSmoke",.value:"1",.secure:"TRUE"])!
-        DispatchQueue.main.asyncAfter(deadline:.now()+40) { fatalError("WebKit check timed out") }
+
+        checkpoint("Validating isolated cookie stores")
         a.httpCookieStore.setCookie(cookie) {
             a.httpCookieStore.getAllCookies { own in
                 precondition(own.contains { $0.name == "pullSmoke" })
                 b.httpCookieStore.getAllCookies { otherCookies in
                     precondition(!otherCookies.contains { $0.name == "pullSmoke" })
+                    checkpoint("Testing local WebKit navigation")
                     firstWeb.loadHTMLString("<title>Pull rendered</title><p>Local test</p>",baseURL:nil)
                     self.checkRender(firstWeb)
                 }
@@ -584,15 +605,24 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     }
     func checkRender(_ web:WKWebView) {
         if web.title == "Pull rendered" {
-            print("PASS profile cookie isolation, WebKit load, URL inputs, tab restore, closing, 2/3/4 panes")
-            exit(0)
+            checkpoint("PASS profile cookie isolation, WebKit load, URL inputs, tab restore, closing, 2/3/4 panes")
+            _exit(0)
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+0.2) { self.checkRender(web) }
     }
 }
 
-let app = NSApplication.shared
+if CommandLine.arguments.contains("--smoke-test") {
+    checkpoint("Starting macOS test")
+    DispatchQueue.global().asyncAfter(deadline:.now()+55) {
+        checkpoint("Mac app timed out")
+        _exit(3)
+    }
+}
+let app = PullApplication.shared
+checkpoint("Preparing window")
 let browser = Browser()
 app.setActivationPolicy(.regular)
 app.delegate = browser
+checkpoint("Starting event loop")
 app.run()
