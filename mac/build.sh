@@ -27,7 +27,7 @@ for arch in arm64 x86_64; do
 done
 bin="$app/Contents/MacOS/Pull"
 lipo -create build/Pull-arm64 build/Pull-x86_64 -output "$bin"
-lipo -verify_arch arm64 x86_64 "$bin"
+lipo "$bin" -verify_arch arm64 x86_64
 base64 -D -i mac/icon.b64 -o build/icon.png
 for px in 16 32 128 256 512; do
   sips -z "$px" "$px" build/icon.png --out "build/Pull.iconset/icon_${px}x${px}.png" >/dev/null
