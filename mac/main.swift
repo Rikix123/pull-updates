@@ -1,6 +1,12 @@
 import AppKit
 import WebKit
 
+func requireTest(_ value:Bool, line:Int = #line) {
+    if !value {
+        checkpoint("Failed check on line " + String(line))
+        _exit(5)
+    }
+}
 func checkpoint(_ text:String) {
     if CommandLine.arguments.contains("--smoke-test") {
         FileHandle.standardError.write(Data((text + "\n").utf8))
@@ -571,16 +577,16 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     }
     func smoke() {
         checkpoint("Validating tabs and layout")
-        precondition(state.valid && state.pages.count == 1)
-        precondition(destination("example.org")?.scheme == "https")
-        precondition(destination("file:///tmp/secret") == nil && destination("javascript:alert(1)") == nil)
-        precondition(destination("two words")?.host == "duckduckgo.com")
+        requireTest(state.valid && state.pages.count == 1)
+        requireTest(destination("example.org")?.scheme == "https")
+        requireTest(destination("file:///tmp/secret") == nil && destination("javascript:alert(1)") == nil)
+        requireTest(destination("two words")?.host == "duckduckgo.com")
         for n in 1...4 {
             let b = CGRect(x:0,y:0,width:811,height:517)
             let slots = frames(n,b)
-            precondition(slots.count == n)
+            requireTest(slots.count == n)
             for (i,f) in slots.enumerated() {
-                precondition(b.contains(f) && !slots.dropFirst(i+1).contains(where:{ $0.intersects(f) }))
+                requireTest(b.contains(f) && !slots.dropFirst(i+1).contains(where:{ $0.intersects(f) }))
             }
         }
         let initial = state.active
@@ -593,27 +599,31 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         for n in 2...4 {
             picked = Set(state.pages.prefix(n).map { $0.id })
             toggleSplit()
-            precondition(state.valid && canvas.subviews.count == n)
+            requireTest(state.valid && canvas.subviews.count == n)
         }
         let copy = try! JSONDecoder().decode(Library.self,from:JSONEncoder().encode(state))
-        precondition(copy.valid && copy.split == state.split && copy.profiles.count == 2)
+        requireTest(copy.valid && copy.split == state.split && copy.profiles.count == 2)
+        // Close the fourth pane. The first two belong to the cookie test below.
+        select(state.pages[3].id)
         close(state.current)
-        precondition(canvas.subviews.count == 3 && state.valid)
+        requireTest(canvas.subviews.count == 3 && state.valid)
         toggleSplit()
-        precondition(canvas.subviews.count == 1 && state.valid)
-        let firstWeb = panes[initial.id]!.web
-        let secondWeb = panes[other]!.web
+        requireTest(canvas.subviews.count == 1 && state.valid)
+        guard let firstWeb = panes[initial.id]?.web, let secondWeb = panes[other]?.web else {
+            checkpoint("Missing profile after pane close")
+            _exit(4)
+        }
         let a = firstWeb.configuration.websiteDataStore
         let b = secondWeb.configuration.websiteDataStore
-        precondition(a.isPersistent && b.isPersistent && a.identifier == initial.profile && b.identifier == second.id)
+        requireTest(a.isPersistent && b.isPersistent && a.identifier == initial.profile && b.identifier == second.id)
         let cookie = HTTPCookie(properties:[.domain:"test.invalid",.path:"/",.name:"pullSmoke",.value:"1",.secure:"TRUE"])!
 
         checkpoint("Validating isolated cookie stores")
         a.httpCookieStore.setCookie(cookie) {
             a.httpCookieStore.getAllCookies { own in
-                precondition(own.contains { $0.name == "pullSmoke" })
+                requireTest(own.contains { $0.name == "pullSmoke" })
                 b.httpCookieStore.getAllCookies { otherCookies in
-                    precondition(!otherCookies.contains { $0.name == "pullSmoke" })
+                    requireTest(!otherCookies.contains { $0.name == "pullSmoke" })
                     checkpoint("Testing local WebKit navigation")
                     firstWeb.loadHTMLString("<title>Pull rendered</title><p>Local test</p>",baseURL:nil)
                     self.checkRender(firstWeb)
@@ -632,18 +642,6 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
 
 if CommandLine.arguments.contains("--smoke-test") {
     checkpoint("Starting macOS test")
-    DispatchQueue.global().asyncAfter(deadline:.now()+20) {
-        let sample = Process()
-        sample.executableURL = URL(fileURLWithPath:"/usr/bin/sample")
-        let file = NSTemporaryDirectory()+"pull-smoke-sample.txt"
-        sample.arguments = [String(getpid()),"1","50","-file",file]
-        if (try? sample.run()) != nil {
-            sample.waitUntilExit()
-            if let report = try? String(contentsOfFile:file, encoding:.utf8) {
-                checkpoint(String((report.components(separatedBy:"Call graph:").last ?? "").prefix(5000)))
-            }
-        }
-    }
     DispatchQueue.global().asyncAfter(deadline:.now()+55) {
         checkpoint("Mac app timed out")
         _exit(3)
