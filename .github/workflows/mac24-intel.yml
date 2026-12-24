@@ -1,0 +1,28 @@
+name: Mac beta Intel verification
+on:
+  push:
+    branches: ["macos/v24-beta"]
+    paths: ["mac/**", ".github/workflows/mac24-intel.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: pull-mac-v24-intel
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test
+        if: hashFiles('mac/main.swift') != ''
+        run: bash mac/build.sh
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('mac/main.swift') != ''
+        with:
+          name: Pull-Mac-24-Intel-check
+          path: Pull-Browser-24.0.0-macOS-Universal-Beta.dmg
+          if-no-files-found: error
+          retention-days: 7
